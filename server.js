@@ -77,6 +77,14 @@ const page = path.join(__dirname, "public", "index.html");
 http.createServer((req, res) => {
   const u = req.url.split("?")[0];
   if (req.method === "POST" && u === "/api/chat") return chat(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
+  // Routes réservées à l'application principale PHOTO LEFRANC.
+  if (req.method === "POST" && (u === "/api/integration/chat" || u === "/api/integration/analyze-image")) {
+    const expected = process.env.PHOTO_LEFRANC_SHARED_SECRET;
+    const supplied = req.headers.authorization || "";
+    if (!expected || supplied !== "Bearer " + expected) return send(res, 401, { error: "Non autorisé." });
+    if (u === "/api/integration/chat") return chat(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
+    return analyzeImage(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
+  }
   if (req.method === "POST" && u === "/api/analyze-image") return analyzeImage(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
   if (req.method === "GET" && u === "/health") return send(res, 200, { ok: true });
   if (req.method === "GET" && (u === "/" || u === "/index.html")) {
