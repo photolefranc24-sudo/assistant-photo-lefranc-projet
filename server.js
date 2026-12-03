@@ -43,10 +43,43 @@ async function chat(req, res) {
     send(res, e.name === "AbortError" ? 504 : 502, { error: e.name === "AbortError" ? "Délai dépassé." : "Fournisseur IA injoignable." });
   } finally { clearTimeout(timer); }
 }
+
+async function transfer(req, res) {
+  const mainUrl = String(process.env.PHOTO_LEFRANC_MAIN_URL || "").replace(/\/+$/, "");
+  const secret = process.env.PHOTO_LEFRANC_SHARED_SECRET || "";
+  if (!mainUrl || !secret) return send(res, 503, { error: "Transfert non configuré côté serveur." });
+  let raw = "";
+  for await (const c of req) {
+    raw += c;
+    if (raw.length > 8 * 1024 * 1024) return send(res, 413, { error: "Photo trop volumineuse." });
+  }
+  let body;
+  try { body = JSON.parse(raw); } catch { return send(res, 400, { error: "Requête invalide." }); }
+  const image = String(body && body.image || "");
+  const m = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+  if (!m) return send(res, 400, { error: "Format de photo invalide." });
+  const bytes = Buffer.from(m[2], "base64");
+  if (!bytes.length || bytes.length > 5 * 1024 * 1024) return send(res, 413, { error: "Photo trop volumineuse (5 Mo maximum)." });
+  try {
+    const r = await fetch(mainUrl + "/api/assistant-transfer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret },
+      body: JSON.stringify({ image })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.url) return send(res, r.status === 401 ? 502 : r.status, { error: data.error || "PHOTO LEFRANC a refusé le transfert." });
+    send(res, 200, { url: data.url });
+  } catch (e) {
+    console.error("Transfert PHOTO LEFRANC échoué :", e.name);
+    send(res, 502, { error: "PHOTO LEFRANC est momentanément injoignable." });
+  }
+}
+
 const page = path.join(__dirname, "public", "index.html");
 http.createServer((req, res) => {
   const u = req.url.split("?")[0];
   if (req.method === "POST" && u === "/api/chat") return chat(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
+  if (req.method === "POST" && u === "/api/transfer") return transfer(req, res).catch(() => send(res, 500, { error: "Erreur de transfert." }));
   if (req.method === "GET" && u === "/health") return send(res, 200, { ok: true });
   if (req.method === "GET" && (u === "/" || u === "/index.html")) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
