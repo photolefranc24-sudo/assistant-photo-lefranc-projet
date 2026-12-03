@@ -92,7 +92,7 @@ img.logo{aspect-ratio:auto;height:auto;object-fit:contain;border-radius:0}.logo.
   <button class="entry" data-go="fmt"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M9 12h6M9 16h6"/></svg><div><b>Consulter les formats et normes</b><span>Dimensions et exigences par pays</span></div></button>
   <h2 style="margin-top:20px">Comment ça marche</h2>
   <ol class="steps"><li><b>1</b>Importez une photo existante depuis votre galerie.</li><li><b>2</b>Choisissez le pays et le document pour afficher le bon cadre.</li><li><b>3</b>Ajustez le cadrage et la lumière.</li><li><b>4</b>Finalisez ensuite dans PHOTO LEFRANC.</li></ol>
-  <div class="note">Version de démonstration : le transfert vers PHOTO LEFRANC n’est pas encore connecté.</div>
+  <div class="note">Après vos retouches, utilisez le bouton de finalisation pour envoyer la photo vers PHOTO LEFRANC.</div>
 </section>
 
 <section id="v-chat" class="view">
@@ -236,7 +236,24 @@ function analyse(){const w=160,h=Math.round(160*img.height/img.width),c=document
  (s<25?ko:ok).push(s<25?"La photo semble manquer de netteté : refaites-la sans bouger, avec un bon éclairage.":"Netteté globale correcte.");
  (img.width<600?ko:ok).push(img.width<600?"Résolution faible ("+img.width+" px de large) : préférez une photo plus grande.":"Résolution suffisante ("+img.width+" px).");
  $("#an").innerHTML="<b>Analyse indicative</b> (luminosité, netteté, taille uniquement)<ul>"+ok.map(t=>"<li>✔ "+t+"</li>").join("")+ko.map(t=>"<li>⚠ "+t+"</li>").join("")+"</ul><span class='mut'>Je n’analyse pas encore le cadrage du visage ni l’arrière-plan. La conformité officielle dépend de l’autorité concernée.</span>"}
-$("#final").onclick=()=>{$("#fin").textContent="Transfert non effectué : la connexion à PHOTO LEFRANC n’est pas encore configurée. Aucune donnée n’a été envoyée."};
+$("#final").onclick=async()=>{
+  const b=$("#final"),fin=$("#fin");
+  if(!img){fin.textContent="Choisissez d’abord une photo.";return}
+  b.disabled=true;fin.textContent="Préparation de la photo retouchée…";
+  try{
+    draw();
+    const image=cv.toDataURL("image/jpeg",0.9);
+    fin.textContent="Transfert sécurisé vers PHOTO LEFRANC…";
+    const r=await fetch("/api/transfer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({image})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||!data.url)throw new Error(data.error||"Transfert refusé.");
+    fin.textContent="Photo transmise. Ouverture de PHOTO LEFRANC…";
+    window.location.assign(data.url);
+  }catch(e){
+    fin.textContent="Transfert impossible : "+(e.message||"erreur réseau")+". Vérifiez la configuration et réessayez.";
+    b.disabled=false;
+  }
+};
 </script>
 </body>
 </html>
