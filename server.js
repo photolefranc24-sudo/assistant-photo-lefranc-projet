@@ -73,9 +73,44 @@ async function analyzeImage(req, res) {
   finally { clearTimeout(timer); }
 }
 
+
+async function transferToMain(req, res) {
+  const mainUrl = String(process.env.PHOTO_LEFRANC_MAIN_URL || "").replace(/\/+$/, "");
+  const secret = process.env.PHOTO_LEFRANC_SHARED_SECRET || "";
+  if (!mainUrl || !secret) return send(res, 503, { error: "Le transfert vers PHOTO LEFRANC n’est pas configuré." });
+  let parsed;
+  try { parsed = new URL(mainUrl); } catch { return send(res, 503, { error: "URL de PHOTO LEFRANC invalide." }); }
+  if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") return send(res, 503, { error: "L’application principale doit utiliser HTTPS." });
+  let raw = "", tooBig = false;
+  for await (const c of req) { raw += c; if (raw.length > 7_000_000) { tooBig = true; break; } }
+  let body; try { body = tooBig ? null : JSON.parse(raw); } catch { body = null; }
+  const image = body && body.image;
+  if (typeof image !== "string" || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length > 6_700_000) {
+    return send(res, 400, { error: "Photo finalisée invalide ou trop volumineuse." });
+  }
+  try {
+    const r = await fetch(mainUrl + "/api/assistant-transfer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret },
+      body: JSON.stringify({ image }),
+      signal: AbortSignal.timeout(TIMEOUT)
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || typeof data.url !== "string" || !data.url.startsWith(mainUrl + "/")) {
+      console.error("Transfert vers PHOTO LEFRANC refusé, HTTP", r.status);
+      return send(res, r.status === 401 ? 503 : 502, { error: r.status === 401 ? "Le secret partagé ne correspond pas aux deux services." : "PHOTO LEFRANC n’a pas accepté le transfert." });
+    }
+    send(res, 200, { url: data.url });
+  } catch (e) {
+    console.error("Transfert vers PHOTO LEFRANC échoué :", e.name);
+    send(res, e.name === "TimeoutError" ? 504 : 502, { error: e.name === "TimeoutError" ? "Le transfert a dépassé le délai." : "PHOTO LEFRANC est momentanément inaccessible." });
+  }
+}
+
 const page = path.join(__dirname, "public", "index.html");
 http.createServer((req, res) => {
   const u = req.url.split("?")[0];
+  if (req.method === "POST" && u === "/api/transfer") return transferToMain(req, res).catch(() => send(res, 500, { error: "Erreur de transfert." }));
   if (req.method === "POST" && u === "/api/chat") return chat(req, res).catch(() => send(res, 500, { error: "Erreur serveur." }));
   // Routes réservées à l'application principale PHOTO LEFRANC.
   if (req.method === "POST" && (u === "/api/integration/chat" || u === "/api/integration/analyze-image")) {
